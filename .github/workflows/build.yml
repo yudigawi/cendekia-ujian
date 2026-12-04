@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write   # untuk menerbitkan Release
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -48,3 +51,14 @@ jobs:
         with:
           name: cendekia-ujian-${{ github.run_number }}
           path: cendekia-ujian.apk
+
+      # Terbitkan sebagai Release (hanya APK berkunci rilis). Tautan tetap untuk siswa:
+      # https://github.com/yudigawi/cendekia-ujian/releases/latest/download/cendekia-ujian.apk
+      - name: Terbitkan Release
+        if: env.KEYSTORE_FILE != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Cendekia Ujian 1.0.${{ github.run_number }}
+          files: cendekia-ujian.apk
+          make_latest: true

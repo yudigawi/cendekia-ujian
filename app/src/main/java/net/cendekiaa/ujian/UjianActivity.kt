@@ -55,6 +55,18 @@ class UjianActivity : AppCompatActivity() {
         return IZIN.any { p == it || p.startsWith("$it/") }
     }
 
+    /** Sembunyikan menu samping, tombol menu, navigasi bawah, dan kotak "unduh aplikasi" (sudah di aplikasi). */
+    private fun rapikan(view: WebView) {
+        if (modeLama) return
+        view.evaluateJavascript("""
+            (function(){ if (document.getElementById('cu-app-css')) return;
+              var s = document.createElement('style'); s.id = 'cu-app-css';
+              s.textContent = '#sbHamburger,.sb-hamburger,.sb-overlay,aside.sb,nav.nb,#cuApkBanner{display:none!important}' +
+                '.topbar-wrap{padding-left:10px!important}.main{margin-left:0!important}';
+              (document.head || document.documentElement).appendChild(s); })();
+        """.trimIndent(), null)
+    }
+
     /** Akun bukan siswa (guru/admin) yang login di aplikasi. */
     private fun tampilkanKhususSiswa() {
         val html = """
@@ -161,7 +173,9 @@ class UjianActivity : AppCompatActivity() {
                     if (blokirBeruntun >= 2) tampilkanKhususSiswa() else view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}$HALAMAN_AWAL")
                 }
             }
+            override fun onPageCommitVisible(view: WebView, url: String?) { rapikan(view) }
             override fun onPageFinished(view: WebView, url: String?) {
+                rapikan(view)
                 CookieManager.getInstance().flush()
                 if (url != null && Uri.parse(url).host == host && boleh(Uri.parse(url).path)) blokirBeruntun = 0
             }

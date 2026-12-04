@@ -18,6 +18,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -114,6 +115,10 @@ class UjianActivity : AppCompatActivity() {
             }
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { muat.visibility = View.VISIBLE }
             override fun onPageFinished(view: WebView, url: String?) { CookieManager.getInstance().flush() }
+            // Server lama belum punya /cendekia-ujian/mulai → buka beranda biasa
+            override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
+                if (req.isForMainFrame && res.statusCode == 404 && req.url.path == HALAMAN_AWAL) view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}/")
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -128,7 +133,7 @@ class UjianActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= 33) izinNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else {
-            web.loadUrl("$alamat/")
+            web.loadUrl("$alamat$HALAMAN_AWAL")   // siswa → Jadwal Ujian (server yang mengarahkan)
             Toast.makeText(this, "Tersambung ke ${Pengaturan.namaSekolah(this) ?: host}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -201,5 +206,8 @@ class UjianActivity : AppCompatActivity() {
         fun versi(): String = BuildConfig_VERSI
     }
 
-    companion object { const val BuildConfig_VERSI = Pengaturan.PENANDA_UA }
+    companion object {
+        const val BuildConfig_VERSI = Pengaturan.PENANDA_UA
+        const val HALAMAN_AWAL = "/cendekia-ujian/mulai"
+    }
 }

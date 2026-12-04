@@ -1,0 +1,205 @@
+package net.cendekiaa.ujian
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ProgressBar
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
+
+/**
+ * Membuka Cendekia ONE sekolah di WebView.
+ * Halaman ujian memanggil window.CendekiaApp.ujianMulai(...) saat siswa mulai mengerjakan:
+ *  1. layar disematkan (lock task / sematkan aplikasi),
+ *  2. siswa diminta izin rekam layar → layanan siaga merekam HANYA saat aplikasi ditinggalkan,
+ *  3. foto dikirim ke server sebagai bukti (dilihat guru di Awasi & hasil pengecekan).
+ * ujianSelesai() melepas semuanya.
+ */
+class UjianActivity : AppCompatActivity() {
+
+    private lateinit var web: WebView
+    private lateinit var muat: ProgressBar
+    private var host: String = ""
+    private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
+    private var sedangUjian = false
+
+    private val izinRekam = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { hasil ->
+        val u = ujian ?: return@registerForActivityResult
+        if (hasil.resultCode == Activity.RESULT_OK && hasil.data != null) {
+            val i = Intent(this, RekamLayarService::class.java).apply {
+                putExtra(RekamLayarService.EX_KODE, hasil.resultCode)
+                putExtra(RekamLayarService.EX_DATA, hasil.data)
+                putExtra(RekamLayarService.EX_URL, u.optString("bukti"))
+                putExtra(RekamLayarService.EX_CSRF, u.optString("csrf"))
+                putExtra(RekamLayarService.EX_PERANGKAT, u.optString("perangkat"))
+                putExtra(RekamLayarService.EX_JUDUL, u.optString("judul"))
+                putExtra(RekamLayarService.EX_UA, web.settings.userAgentString)
+            }
+            startForegroundService(i)
+        } else if (sedangUjian) {
+            // Izin ditolak: minta lagi. Selama belum diizinkan, keluar aplikasi tetap terkunci oleh server (PIN).
+            AlertDialog.Builder(this)
+                .setTitle("Izin rekam layar diperlukan")
+                .setMessage("Ujian ini memakai rekam layar. Layar hanya direkam bila kamu keluar dari aplikasi selama ujian.")
+                .setCancelable(false)
+                .setPositiveButton("Izinkan") { _, _ -> mintaIzinRekam() }
+                .show()
+        }
+    }
+
+    private val izinNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val alamat = Pengaturan.alamat(this)
+        if (alamat == null) { startActivity(Intent(this, PilihSekolahActivity::class.java)); finish(); return }
+        host = Uri.parse(alamat).host ?: ""
+
+        web = WebView(this)
+        muat = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
+        setContentView(FrameLayout(this).apply {
+            addView(web, FrameLayout.LayoutParams(-1, -1))
+            addView(muat, FrameLayout.LayoutParams(-1, (4 * resources.displayMetrics.density).toInt()))
+        })
+        window.statusBarColor = Color.parseColor("#0B3B8C")
+
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(false)
+            userAgentString = "$userAgentString ${Pengaturan.PENANDA_UA}"
+        }
+        web.addJavascriptInterface(Jembatan(), "CendekiaApp")
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, p: Int) {
+                muat.progress = p; muat.visibility = if (p < 100) View.VISIBLE else View.GONE
+            }
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.host == host) return false                    // tetap di web sekolah
+                if (sedangUjian) return true                         // saat ujian: tautan luar diabaikan
+                try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+                return true
+            }
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { muat.visibility = View.VISIBLE }
+            override fun onPageFinished(view: WebView, url: String?) { CookieManager.getInstance().flush() }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    sedangUjian -> Toast.makeText(this@UjianActivity, "Sedang ujian. Selesaikan ujian dulu.", Toast.LENGTH_SHORT).show()
+                    web.canGoBack() -> web.goBack()
+                    else -> tanyaKeluar()
+                }
+            }
+        })
+
+        if (Build.VERSION.SDK_INT >= 33) izinNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (savedInstanceState != null) web.restoreState(savedInstanceState) else {
+            web.loadUrl("$alamat/")
+            Toast.makeText(this, "Tersambung ke ${Pengaturan.namaSekolah(this) ?: host}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+    }
+
+    override fun onResume() { super.onResume(); RekamLayarService.diLatarDepan = true }
+    override fun onPause() { super.onPause(); RekamLayarService.diLatarDepan = false }
+
+    private fun tanyaKeluar() {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Muat ulang", "Ganti sekolah", "Tutup aplikasi")) { _, i ->
+                when (i) {
+                    0 -> web.reload()
+                    1 -> { startActivity(Intent(this, PilihSekolahActivity::class.java).putExtra("ganti", true)); finish() }
+                    2 -> finish()
+                }
+            }.show()
+    }
+
+    // ── Mulai / selesai ujian ──────────────────────────────────────────
+    private fun mulai(data: JSONObject) {
+        ujian = data
+        if (sedangUjian) return
+        sedangUjian = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
+        if (!RekamLayarService.berjalan) mintaIzinRekam()
+    }
+
+    private fun mintaIzinRekam() {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val i = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                else mpm.createScreenCaptureIntent()
+        izinRekam.launch(i)
+    }
+
+    private fun selesai() {
+        if (!sedangUjian) return
+        sedangUjian = false
+        ujian = null
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) try { stopLockTask() } catch (_: Exception) {}
+        stopService(Intent(this, RekamLayarService::class.java))
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) selesai()
+        super.onDestroy()
+    }
+
+    /** Dipanggil dari JavaScript halaman ujian (lihat cbt/kerjakan.blade.php). */
+    inner class Jembatan {
+        @JavascriptInterface
+        fun ujianMulai(json: String) {
+            val d = try { JSONObject(json) } catch (_: Exception) { return }
+            // Hanya terima alamat kirim bukti di web sekolah sendiri
+            if (Uri.parse(d.optString("bukti")).host != host) return
+            runOnUiThread { mulai(d) }
+        }
+
+        @JavascriptInterface
+        fun ujianSelesai() { runOnUiThread { selesai() } }
+
+        @JavascriptInterface
+        fun versi(): String = BuildConfig_VERSI
+    }
+
+    companion object { const val BuildConfig_VERSI = Pengaturan.PENANDA_UA }
+}

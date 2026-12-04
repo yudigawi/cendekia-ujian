@@ -54,7 +54,7 @@ class RekamLayarService : Service() {
     private lateinit var benang: HandlerThread
     private lateinit var h: Handler
     private val kirim = Executors.newSingleThreadExecutor()
-    private var url = ""; private var csrf = ""; private var perangkat = ""; private var ua = ""
+    private var alamatKirim = ""; private var csrf = ""; private var perangkat = ""; private var ua = ""
     private val antre = AtomicInteger(0)   // foto yang belum terkirim
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -65,7 +65,7 @@ class RekamLayarService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || berjalan) return START_NOT_STICKY
-        url = intent.getStringExtra(EX_URL).orEmpty()
+        alamatKirim = intent.getStringExtra(EX_URL).orEmpty()
         csrf = intent.getStringExtra(EX_CSRF).orEmpty()
         perangkat = intent.getStringExtra(EX_PERANGKAT).orEmpty()
         ua = intent.getStringExtra(EX_UA).orEmpty()
@@ -79,7 +79,7 @@ class RekamLayarService : Service() {
         val data: Intent? = ambilIntent(intent)
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         proyeksi = try { data?.let { mpm.getMediaProjection(kode, it) } } catch (_: Exception) { null }
-        if (proyeksi == null || url.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+        if (proyeksi == null || alamatKirim.isEmpty()) { stopSelf(); return START_NOT_STICKY }
 
         benang = HandlerThread("rekam").apply { start() }
         h = Handler(benang.looper)
@@ -127,7 +127,7 @@ class RekamLayarService : Service() {
     /** Kirim multipart: foto + diambil (ms), dengan cookie sesi WebView & token CSRF halaman. */
     private fun unggah(jpg: ByteArray, waktu: Long) {
         val batas = "----cendekia" + System.nanoTime()
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+        val c = (URL(alamatKirim).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 15000
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$batas")
             setRequestProperty("Accept", "application/json")
@@ -135,7 +135,7 @@ class RekamLayarService : Service() {
             setRequestProperty("X-CSRF-TOKEN", csrf)
             setRequestProperty("X-Cbt-Perangkat", perangkat)
             if (ua.isNotEmpty()) setRequestProperty("User-Agent", ua)
-            CookieManager.getInstance().getCookie(url)?.let { setRequestProperty("Cookie", it) }
+            CookieManager.getInstance().getCookie(alamatKirim)?.let { setRequestProperty("Cookie", it) }
         }
         try {
             c.outputStream.use { o ->

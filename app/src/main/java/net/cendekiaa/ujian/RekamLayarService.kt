@@ -70,6 +70,7 @@ class RekamLayarService : Service() {
         perangkat = intent.getStringExtra(EX_PERANGKAT).orEmpty()
         ua = intent.getStringExtra(EX_UA).orEmpty()
         val judul = intent.getStringExtra(EX_JUDUL).orEmpty()
+        judulUjian = judul
 
         // Wajib: layanan latar depan sudah berjalan SEBELUM getMediaProjection (Android 14)
         val n = notifikasi(judul)
@@ -99,29 +100,60 @@ class RekamLayarService : Service() {
         return START_NOT_STICKY
     }
 
+    // Gambar layar terakhir. Layar virtual hanya mengirim gambar baru bila tampilan BERUBAH, jadi gambar
+    // pertama setelah siswa keluar (mis. beranda yang lalu diam) harus disimpan, bukan dibuang.
+    private var gambar: Bitmap? = null
+    private var waktuGambar = 0L          // elapsedRealtime saat gambar diambil
+    private var gambarBaru = false
+    private var terakhirKirim = 0L
+    @Volatile private var jmlKirim = 0
+    @Volatile private var jmlGagal = 0
+    @Volatile private var pesanGagal = ""
+    private var judulUjian = ""
+
     private fun detak() {
         if (!berjalan) return
-        val keluar = !diLatarDepan && SystemClock.elapsedRealtime() - sejakKeluar >= TENGGANG_MS
-        val img = try { pembaca?.acquireLatestImage() } catch (_: Exception) { null }
-        if (img != null) {
-            try {
-                if (keluar && antre.get() < 5) {
+        val kini = SystemClock.elapsedRealtime()
+        try {
+            pembaca?.acquireLatestImage()?.let { img ->
+                try {
                     val pl = img.planes[0]
                     val padding = pl.rowStride - pl.pixelStride * img.width
-                    val bmp = Bitmap.createBitmap(img.width + padding / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
-                    bmp.copyPixelsFromBuffer(pl.buffer)
-                    val potong = Bitmap.createBitmap(bmp, 0, 0, img.width, img.height)
-                    val out = ByteArrayOutputStream()
-                    potong.compress(Bitmap.CompressFormat.JPEG, 55, out)
-                    bmp.recycle(); potong.recycle()
-                    val jpg = out.toByteArray(); val waktu = System.currentTimeMillis()
-                    antre.incrementAndGet()
-                    kirim.execute { try { unggah(jpg, waktu) } finally { antre.decrementAndGet() } }
-                }
-            } catch (_: Exception) {
-            } finally { img.close() }
+                    val penuh = Bitmap.createBitmap(img.width + padding / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+                    penuh.copyPixelsFromBuffer(pl.buffer)
+                    val potong = Bitmap.createBitmap(penuh, 0, 0, img.width, img.height)
+                    if (potong !== penuh) penuh.recycle()
+                    gambar?.recycle()
+                    gambar = potong; waktuGambar = kini; gambarBaru = true
+                } finally { img.close() }
+            }
+        } catch (_: Exception) {}
+
+        val keluar = !diLatarDepan && kini - sejakKeluar >= TENGGANG_MS
+        val g = gambar
+        // Kirim bila: siswa sedang di luar aplikasi, gambarnya diambil SESUDAH keluar,
+        // dan gambarnya baru — atau layar diam: kirim ulang paling cepat tiap 10 detik.
+        if (keluar && g != null && waktuGambar >= sejakKeluar && antre.get() < 5 && (gambarBaru || kini - terakhirKirim >= 10_000)) {
+            try {
+                val out = ByteArrayOutputStream()
+                g.compress(Bitmap.CompressFormat.JPEG, 55, out)
+                val jpg = out.toByteArray(); val waktu = System.currentTimeMillis()
+                gambarBaru = false; terakhirKirim = kini
+                antre.incrementAndGet()
+                kirim.execute { try { unggah(jpg, waktu) } finally { antre.decrementAndGet() } }
+            } catch (_: Exception) {}
         }
         h.postDelayed(::detak, JEDA_MS)
+    }
+
+    /** Teks notifikasi juga jadi alat cek: berapa foto terkirim / gagal. */
+    private fun perbaruiNotif() {
+        val teks = when {
+            jmlGagal > 0 && jmlKirim == 0 -> "Foto gagal terkirim ($pesanGagal). Kembali ke aplikasi."
+            jmlKirim > 0 -> "Kembali ke aplikasi. $jmlKirim foto layar terekam" + (if (jmlGagal > 0) ", $jmlGagal gagal" else "") + "."
+            else -> "Kembali ke aplikasi. Layar direkam bila kamu keluar."
+        }
+        try { getSystemService(NotificationManager::class.java).notify(7, notifikasi(judulUjian, teks)) } catch (_: Exception) {}
     }
 
     /** Kirim multipart: foto + diambil (ms), dengan cookie sesi WebView & token CSRF halaman. */
@@ -147,14 +179,17 @@ class RekamLayarService : Service() {
             }
             val kode = c.responseCode
             val isi = (if (kode < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (kode in 200..299 && isi.contains("\"ok\":true")) jmlKirim++
+            else { jmlGagal++; pesanGagal = "kode $kode" }
+            perbaruiNotif()
             // Server bilang berhenti (ujian selesai / perangkat lain / sesi habis) → hentikan rekaman
             if (kode == 401 || kode == 419 || isi.contains("\"berhenti\":true")) h.post { stopSelf() }
         } catch (_: Exception) {
-            // jaringan putus: foto ini dilewati, foto berikutnya dicoba lagi
+            jmlGagal++; pesanGagal = "jaringan"; perbaruiNotif()   // foto ini dilewati, foto berikutnya dicoba lagi
         } finally { c.disconnect() }
     }
 
-    private fun notifikasi(judul: String): Notification {
+    private fun notifikasi(judul: String, teks: String = "Kembali ke aplikasi. Layar direkam bila kamu keluar."): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(KANAL, "Ujian berlangsung", NotificationManager.IMPORTANCE_LOW))
         val buka = PendingIntent.getActivity(this, 0, Intent(this, UjianActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -162,7 +197,7 @@ class RekamLayarService : Service() {
         return Notification.Builder(this, KANAL)
             .setSmallIcon(android.R.drawable.ic_menu_edit)
             .setContentTitle(if (judul.isNotBlank()) "Ujian: $judul" else "Ujian berlangsung")
-            .setContentText("Kembali ke aplikasi. Layar direkam bila kamu keluar.")
+            .setContentText(teks)
             .setContentIntent(buka).setOngoing(true).build()
     }
 
@@ -171,6 +206,7 @@ class RekamLayarService : Service() {
         try { layar?.release() } catch (_: Exception) {}
         try { pembaca?.close() } catch (_: Exception) {}
         try { proyeksi?.stop() } catch (_: Exception) {}
+        gambar?.recycle(); gambar = null
         if (::benang.isInitialized) benang.quitSafely()
         kirim.shutdown()
         super.onDestroy()

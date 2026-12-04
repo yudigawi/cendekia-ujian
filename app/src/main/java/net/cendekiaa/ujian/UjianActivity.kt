@@ -46,6 +46,35 @@ class UjianActivity : AppCompatActivity() {
     private var host: String = ""
     private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
     private var sedangUjian = false
+    private var modeLama = false          // server belum diperbarui → semua menu boleh
+    private var blokirBeruntun = 0
+
+    /** Halaman yang boleh dibuka di aplikasi: login, Jadwal Ujian siswa, dan halaman CBT. */
+    private fun boleh(path: String?): Boolean {
+        val p = path ?: "/"
+        return IZIN.any { p == it || p.startsWith("$it/") }
+    }
+
+    /** Akun bukan siswa (guru/admin) yang login di aplikasi. */
+    private fun tampilkanKhususSiswa() {
+        val html = """
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+            <body style="font-family:sans-serif;padding:40px 24px;text-align:center;color:#0f172a">
+            <div style="font-size:44px">&#128221;</div>
+            <h2 style="color:#0B3B8C">Aplikasi khusus ujian siswa</h2>
+            <p style="color:#475569">Akun ini bukan akun siswa. Guru memantau ujian lewat Cendekia ONE di browser.</p>
+            <a href="cendekia://keluar" style="display:inline-block;margin-top:16px;background:#0B3B8C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none">Keluar & masuk dengan akun siswa</a>
+            </body></html>""".trimIndent()
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    }
+
+    private fun keluarAkun() {
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            blokirBeruntun = 0
+            web.loadUrl("${Pengaturan.alamat(this)}$HALAMAN_AWAL")
+        }
+    }
 
     private val izinRekam = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { hasil ->
         val u = ujian ?: return@registerForActivityResult
@@ -108,16 +137,40 @@ class UjianActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url
-                if (u.host == host) return false                    // tetap di web sekolah
+                if (u.scheme == "cendekia" && u.host == "keluar") { keluarAkun(); return true }
+                if (u.host == host) {
+                    // Aplikasi khusus ujian: menu lain (beranda, nilai, tagihan, …) tidak dibuka di sini
+                    if (!modeLama && !boleh(u.path)) {
+                        Toast.makeText(this@UjianActivity, "Aplikasi ini khusus ujian. Menu lain buka lewat browser.", Toast.LENGTH_SHORT).show()
+                        view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}$HALAMAN_AWAL")   // mis. tombol Kembali sesudah ujian → Jadwal Ujian
+                        return true
+                    }
+                    return false
+                }
                 if (sedangUjian) return true                         // saat ujian: tautan luar diabaikan
                 try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
                 return true
             }
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { muat.visibility = View.VISIBLE }
-            override fun onPageFinished(view: WebView, url: String?) { CookieManager.getInstance().flush() }
-            // Server lama belum punya /cendekia-ujian/mulai → buka beranda biasa
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                muat.visibility = View.VISIBLE
+                val u = Uri.parse(url ?: return)
+                // Pengalihan dari server ke halaman di luar ujian (mis. beranda sesudah login) → kembali ke Jadwal Ujian
+                if (!modeLama && u.host == host && !boleh(u.path)) {
+                    view.stopLoading()
+                    blokirBeruntun++
+                    if (blokirBeruntun >= 2) tampilkanKhususSiswa() else view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}$HALAMAN_AWAL")
+                }
+            }
+            override fun onPageFinished(view: WebView, url: String?) {
+                CookieManager.getInstance().flush()
+                if (url != null && Uri.parse(url).host == host && boleh(Uri.parse(url).path)) blokirBeruntun = 0
+            }
+            // Server lama belum punya /cendekia-ujian/mulai → buka beranda biasa (tanpa pembatasan menu)
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
-                if (req.isForMainFrame && res.statusCode == 404 && req.url.path == HALAMAN_AWAL) view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}/")
+                if (req.isForMainFrame && res.statusCode == 404 && req.url.path == HALAMAN_AWAL) {
+                    modeLama = true
+                    view.loadUrl("${Pengaturan.alamat(this@UjianActivity)}/")
+                }
             }
         }
 
@@ -209,5 +262,7 @@ class UjianActivity : AppCompatActivity() {
     companion object {
         const val BuildConfig_VERSI = Pengaturan.PENANDA_UA
         const val HALAMAN_AWAL = "/cendekia-ujian/mulai"
+        private val IZIN = listOf("/cendekia-ujian", "/ujian/jadwal-anak", "/cbt", "/login", "/logout",
+            "/forgot-password", "/reset-password", "/password", "/sso", "/two-factor-challenge")
     }
 }

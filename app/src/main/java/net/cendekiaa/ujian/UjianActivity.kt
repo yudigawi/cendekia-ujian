@@ -46,6 +46,7 @@ class UjianActivity : AppCompatActivity() {
     private var host: String = ""
     private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
     private var sedangUjian = false
+    private var dialogSistem = false      // sedang menampilkan dialog izin milik aplikasi sendiri
     private var modeLama = false          // server belum diperbarui → semua menu boleh
     private var blokirBeruntun = 0
 
@@ -210,8 +211,38 @@ class UjianActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
-    override fun onResume() { super.onResume(); RekamLayarService.diLatarDepan = true }
-    override fun onPause() { super.onPause(); RekamLayarService.diLatarDepan = false }
+    // Beri tahu halaman ujian bahwa aplikasi ditinggalkan (WebView tidak melakukannya sendiri):
+    // web.onPause() → document.hidden → halaman mengunci ujian (Mode Ruang) dan meminta PIN saat kembali.
+    override fun onResume() {
+        super.onResume()
+        dialogSistem = false
+        if (!::web.isInitialized) return
+        if (sedangUjian && isInMultiWindowMode) { keLatar(); return }
+        RekamLayarService.diLatarDepan = true
+        web.onResume()
+    }
+    override fun onPause() {
+        super.onPause()
+        if (dialogSistem || !::web.isInitialized) return   // dialog izin rekam / sematkan layar dari aplikasi sendiri: bukan keluar
+        keLatar()
+    }
+    private fun keLatar() {
+        RekamLayarService.diLatarDepan = false
+        web.onPause()
+    }
+
+    /** Layar terbagi / jendela mengambang saat ujian = dianggap keluar (terkunci, terekam). */
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (!sedangUjian) return
+        if (isInMultiWindowMode) {
+            Toast.makeText(this, "Layar terbagi tidak diizinkan saat ujian. Ujian terkunci.", Toast.LENGTH_LONG).show()
+            keLatar()
+        } else if (!isFinishing) {
+            RekamLayarService.diLatarDepan = true
+            web.onResume()
+        }
+    }
 
     private fun tanyaKeluar() {
         AlertDialog.Builder(this)
@@ -230,11 +261,21 @@ class UjianActivity : AppCompatActivity() {
         if (sedangUjian) return
         sedangUjian = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        dialogSistem = true
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
         if (!RekamLayarService.berjalan) mintaIzinRekam()
+        web.postDelayed({ dialogSistem = false }, 4000)   // jaga-jaga bila dialog tidak menjeda aplikasi
+        // Sebagian HP mematikan fitur "Sematkan aplikasi" di Pengaturan → beri tahu siswa
+        web.postDelayed({
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            if (sedangUjian && am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE && !isFinishing) {
+                Toast.makeText(this, "Sematan layar tidak aktif di HP ini. Keluar aplikasi tetap terekam dan ujian terkunci.", Toast.LENGTH_LONG).show()
+            }
+        }, 6000)
     }
 
     private fun mintaIzinRekam() {
+        dialogSistem = true
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val i = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                 else mpm.createScreenCaptureIntent()
@@ -261,8 +302,12 @@ class UjianActivity : AppCompatActivity() {
         @JavascriptInterface
         fun ujianMulai(json: String) {
             val d = try { JSONObject(json) } catch (_: Exception) { return }
-            // Hanya terima alamat kirim bukti di web sekolah sendiri
-            if (Uri.parse(d.optString("bukti")).host != host) return
+            // Alamat kirim bukti selalu ke web sekolah yang dipilih di aplikasi (APP_URL server bisa berbeda domain):
+            // ambil path-nya saja, lalu pasang di alamat sekolah. Hanya path ujian CBT yang diterima.
+            val b = Uri.parse(d.optString("bukti"))
+            val path = b.encodedPath ?: return
+            if (!path.startsWith("/cbt/")) return
+            d.put("bukti", "${Pengaturan.alamat(this@UjianActivity)}$path" + (b.encodedQuery?.let { "?$it" } ?: ""))
             runOnUiThread { mulai(d) }
         }
 

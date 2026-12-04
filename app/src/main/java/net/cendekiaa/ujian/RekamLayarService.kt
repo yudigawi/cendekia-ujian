@@ -38,8 +38,8 @@ class RekamLayarService : Service() {
         const val EX_KODE = "kode"; const val EX_DATA = "data"; const val EX_URL = "url"; const val EX_CSRF = "csrf"
         const val EX_PERANGKAT = "perangkat"; const val EX_JUDUL = "judul"; const val EX_UA = "ua"
         private const val KANAL = "ujian"
-        private const val JEDA_MS = 2000L          // jarak antarfoto
-        private const val TENGGANG_MS = 1500L      // abaikan jeda singkat (dialog izin, tarik notifikasi sebentar)
+        private const val JEDA_MS = 1000L          // jarak antarfoto (cek tiap 1 detik)
+        private const val TENGGANG_MS = 700L       // abaikan kedipan sangat singkat
         private const val LEBAR = 540              // foto diperkecil agar hemat kuota
 
         @Volatile var berjalan = false
@@ -107,6 +107,8 @@ class RekamLayarService : Service() {
     private var gambarBaru = false
     private var terakhirKirim = 0L
     @Volatile private var jmlKirim = 0
+    private var jmlGambar = 0             // gambar layar yang diterima (alat cek)
+    private var terakhirNotif = 0L
     @Volatile private var jmlGagal = 0
     @Volatile private var pesanGagal = ""
     private var judulUjian = ""
@@ -125,6 +127,7 @@ class RekamLayarService : Service() {
                     if (potong !== penuh) penuh.recycle()
                     gambar?.recycle()
                     gambar = potong; waktuGambar = kini; gambarBaru = true
+                    if (!diLatarDepan) jmlGambar++
                 } finally { img.close() }
             }
         } catch (_: Exception) {}
@@ -143,14 +146,17 @@ class RekamLayarService : Service() {
                 kirim.execute { try { unggah(jpg, waktu) } finally { antre.decrementAndGet() } }
             } catch (_: Exception) {}
         }
+        // Selama di luar aplikasi: perbarui notifikasi tiap 3 detik (gambar diterima / terkirim / gagal)
+        if (keluar && kini - terakhirNotif >= 3000) { terakhirNotif = kini; perbaruiNotif() }
         h.postDelayed(::detak, JEDA_MS)
     }
 
     /** Teks notifikasi juga jadi alat cek: berapa foto terkirim / gagal. */
     private fun perbaruiNotif() {
         val teks = when {
-            jmlGagal > 0 && jmlKirim == 0 -> "Foto gagal terkirim ($pesanGagal). Kembali ke aplikasi."
-            jmlKirim > 0 -> "Kembali ke aplikasi. $jmlKirim foto layar terekam" + (if (jmlGagal > 0) ", $jmlGagal gagal" else "") + "."
+            jmlGagal > 0 && jmlKirim == 0 -> "Foto gagal terkirim ($pesanGagal) · gambar $jmlGambar. Kembali ke aplikasi."
+            jmlKirim > 0 -> "Kembali ke aplikasi. $jmlKirim foto layar terekam" + (if (jmlGagal > 0) ", $jmlGagal gagal ($pesanGagal)" else "") + "."
+            !diLatarDepan && jmlGambar == 0 -> "Kembali ke aplikasi. (Belum ada gambar layar — saat izin rekam pilih \"Seluruh layar\")"
             else -> "Kembali ke aplikasi. Layar direkam bila kamu keluar."
         }
         try { getSystemService(NotificationManager::class.java).notify(7, notifikasi(judulUjian, teks)) } catch (_: Exception) {}

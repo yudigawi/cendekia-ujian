@@ -193,9 +193,18 @@ class UjianActivity : AppCompatActivity() {
     private fun cekRekamSaatKembali() {
         if (!sedangUjian || !pernahKeluar) return
         pernahKeluar = false
+        // Masuk lagi sesudah keluar: WAJIB izinkan rekam layar lagi dulu, baru soal / isian PIN terbuka.
+        ulangRekam("Kamu keluar dari aplikasi ujian. Izinkan rekam layar lagi sebelum memasukkan PIN.")
+    }
+
+    /** Matikan rekaman lama (bila ada), tutup soal, lalu minta izin rekam layar yang baru. */
+    private fun ulangRekam(alasan: String) {
+        if (!sedangUjian) return
+        tampilTutup(alasan)
         if (RekamLayarService.berjalan) {
-            Toast.makeText(this, "Rekam layar: ${RekamLayarService.ringkas}", Toast.LENGTH_LONG).show()
-        } else tampilTutup(RekamLayarService.ringkas)
+            stopService(Intent(this, RekamLayarService::class.java))
+            web.postDelayed({ mintaIzinRekam() }, 800)       // tunggu rekaman lama benar-benar berhenti
+        } else mintaIzinRekam()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -330,7 +339,7 @@ class UjianActivity : AppCompatActivity() {
             RekamLayarService.diLatarDepan = true
             web.onResume()
             web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)
-            cekRekamSaatKembali()
+            pernahKeluar = true; cekRekamSaatKembali()
         }
     }
 
@@ -354,7 +363,8 @@ class UjianActivity : AppCompatActivity() {
         dialogSistem = true
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
-        if (!RekamLayarService.berjalan) mintaIzinRekam()
+        // Ujian dibuka (pertama kali, atau aplikasi ditutup lalu dibuka lagi): selalu minta izin rekam layar baru
+        ulangRekam("Izinkan rekam layar untuk memulai / melanjutkan ujian.")
         web.postDelayed({ dialogSistem = false }, 4000)
         web.removeCallbacks(pantau); web.postDelayed(pantau, 6000)   // jaga-jaga bila dialog tidak menjeda aplikasi
     }

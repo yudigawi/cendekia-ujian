@@ -452,6 +452,24 @@ class UjianActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Saat ujian: sembunyikan tombol navigasi (Kembali/Beranda/Terbaru) dan bilah status — layar penuh.
+     * Android tetap memunculkannya sebentar bila siswa mengusap dari tepi layar (tidak bisa dimatikan total
+     * di HP pribadi), lalu disembunyikan lagi otomatis. Selama disematkan, Beranda & Terbaru tetap tidak berfungsi.
+     */
+    private fun layarPenuh(aktif: Boolean) {
+        val c = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+        val bar = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        if (aktif) {
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(bar)
+        } else c.show(bar)
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && sedangUjian) layarPenuh(true)        // sesudah dialog / kembali: sembunyikan lagi
+    }
+
     private fun tanyaKeluar() {
         AlertDialog.Builder(this)
             .setItems(arrayOf("Muat ulang", "Ganti sekolah", "Tutup aplikasi")) { _, i ->
@@ -469,6 +487,7 @@ class UjianActivity : AppCompatActivity() {
         if (sedangUjian) return
         sedangUjian = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        layarPenuh(true)
         dialogSistem = true
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
@@ -494,6 +513,7 @@ class UjianActivity : AppCompatActivity() {
         sedangUjian = false
         ujian = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        layarPenuh(false)
         web.removeCallbacks(pantau)
         tutup.visibility = View.GONE
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

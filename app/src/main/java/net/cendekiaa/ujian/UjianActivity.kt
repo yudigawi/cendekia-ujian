@@ -52,6 +52,7 @@ class UjianActivity : AppCompatActivity() {
     private lateinit var tutupJudul: TextView
     private lateinit var tutupIsi: TextView
     private lateinit var tutupTombol: Button
+    private lateinit var tutupTombol2: Button     // "Buka Info aplikasi" (izinkan setelan terbatas)
     private var tutupPenggunaan = false            // penutup sedang meminta izin "Akses penggunaan"
     private var host: String = ""
     private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
@@ -147,6 +148,13 @@ class UjianActivity : AppCompatActivity() {
                 setOnClickListener { if (tutupPenggunaan) bukaIzinPenggunaan() else mintaIzinRekam() }
             }
             addView(tutupTombol, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
+            tutupTombol2 = Button(this@UjianActivity).apply {
+                text = "Buka Info aplikasi (Langkah 1)"
+                textSize = 15f; setTextColor(Color.parseColor("#0B3B8C")); setBackgroundColor(Color.parseColor("#E0E7FF"))
+                visibility = View.GONE
+                setOnClickListener { bukaIzinPenggunaan(infoAplikasi = true) }
+            }
+            addView(tutupTombol2, LinearLayout.LayoutParams(-1, px(50)).apply { topMargin = px(12) })
         }
         return tutup
     }
@@ -160,6 +168,7 @@ class UjianActivity : AppCompatActivity() {
             "3. Tekan \"Mulai\" / \"Bagikan layar\".\n\n" +
             "Layar hanya direkam saat kamu keluar dari aplikasi ujian. Selama kamu tetap di aplikasi ini, tidak ada yang direkam."
         tutupTombol.text = "Izinkan rekam layar"
+        tutupTombol2.visibility = View.GONE
         tutupAlasan.text = "Penyebab: $alasan"
         tutup.visibility = View.VISIBLE
         tutup.bringToFront()
@@ -170,12 +179,11 @@ class UjianActivity : AppCompatActivity() {
         tutupPenggunaan = true
         tutupJudul.text = "Wajib: nyalakan Akses penggunaan"
         tutupIsi.text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum izin \"Akses penggunaan\" untuk Cendekia Ujian dinyalakan.\n\n" +
-            "1. Tekan tombol biru di bawah.\n" +
-            "2. Pilih \"Cendekia Ujian\", lalu nyalakan \"Izinkan akses penggunaan\".\n" +
-            "3. Tekan Kembali sampai ke aplikasi ujian.\n\n" +
+            LANGKAH_PENGGUNAAN + "\n\n" +
             "Izin ini mencatat aplikasi apa yang kamu buka saat keluar dari ujian, beserta lamanya. Isi layarmu tidak dibaca. " +
             "Membuka pengaturan saat ujian dihitung keluar, jadi minta PIN ke pengawas."
-        tutupTombol.text = "Buka pengaturan"
+        tutupTombol.text = "Buka Akses penggunaan (Langkah 2)"
+        tutupTombol2.visibility = View.VISIBLE
         tutupAlasan.text = ""
         tutup.visibility = View.VISIBLE
         tutup.bringToFront()
@@ -185,12 +193,12 @@ class UjianActivity : AppCompatActivity() {
      * Jadi lepas sematan dulu (bukan pelanggaran), buka pengaturan, lalu sematkan lagi saat kembali.
      */
     private var bukaSetelan = false
-    private fun bukaIzinPenggunaan() {
+    private fun bukaIzinPenggunaan(infoAplikasi: Boolean = false) {
         bukaSetelan = true
         pernahDisematkan = false                       // jangan dilaporkan sebagai "sematan dilepas"
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) try { stopLockTask() } catch (_: Exception) {}
-        web.postDelayed({ RiwayatAplikasi.bukaPengaturan(this) }, 400)
+        web.postDelayed({ if (infoAplikasi) RiwayatAplikasi.bukaInfoAplikasi(this) else RiwayatAplikasi.bukaPengaturan(this) }, 400)
     }
     private fun sematkanLagiSesudahSetelan() {
         if (!bukaSetelan) return
@@ -208,9 +216,9 @@ class UjianActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Nyalakan Akses penggunaan")
             .setMessage("Ujian di aplikasi ini mewajibkan izin \"Akses penggunaan\". Izin ini mencatat aplikasi apa saja yang dibuka " +
-                "saat kamu keluar dari ujian, beserta lamanya (isi layar tidak dibaca).\n\nTekan \"Buka pengaturan\", pilih Cendekia Ujian, " +
-                "lalu nyalakan \"Izinkan akses penggunaan\".")
-            .setPositiveButton("Buka pengaturan") { _, _ -> RiwayatAplikasi.bukaPengaturan(this) }
+                "saat kamu keluar dari ujian, beserta lamanya (isi layar tidak dibaca).\n\n" + LANGKAH_PENGGUNAAN)
+            .setPositiveButton("Akses penggunaan") { _, _ -> RiwayatAplikasi.bukaPengaturan(this) }
+            .setNeutralButton("Info aplikasi") { _, _ -> RiwayatAplikasi.bukaInfoAplikasi(this) }
             .setNegativeButton("Nanti", null)
             .show()
     }
@@ -522,6 +530,12 @@ class UjianActivity : AppCompatActivity() {
     companion object {
         const val BuildConfig_VERSI = Pengaturan.PENANDA_UA
         const val HALAMAN_AWAL = "/cendekia-ujian/mulai"
+        /** Android 13+: aplikasi dari luar Play Store perlu "Izinkan setelan terbatas" dulu. */
+        const val LANGKAH_PENGGUNAAN =
+            "Langkah 1 — Info aplikasi: tekan ⋮ (pojok kanan atas) → \"Izinkan setelan terbatas\" → masukkan PIN/sidik jari HP. " +
+            "(Kalau ⋮ tidak ada, lewati langkah ini.)\n" +
+            "Langkah 2 — Akses penggunaan: pilih Cendekia Ujian → nyalakan \"Perbolehkan izin\".\n" +
+            "Lalu tekan Kembali sampai ke aplikasi ujian."
         private val IZIN = listOf("/cendekia-ujian", "/ujian/jadwal-anak", "/cbt", "/login", "/logout",
             "/forgot-password", "/reset-password", "/password", "/sso", "/two-factor-challenge")
     }

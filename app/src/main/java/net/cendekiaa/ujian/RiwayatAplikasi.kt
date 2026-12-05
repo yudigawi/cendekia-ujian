@@ -36,6 +36,13 @@ object RiwayatAplikasi {
         }
     }
 
+    /** Info aplikasi: tempat "⋮ → Izinkan setelan terbatas" (Android 13+, aplikasi dari luar Play Store). */
+    fun bukaInfoAplikasi(c: Context) {
+        try {
+            c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}")))
+        } catch (_: Exception) {}
+    }
+
     // ── Jam keluar disimpan di HP (tetap ada walau aplikasi ditutup / dimatikan) ──
     fun catatKeluar(c: Context, ujian: String) {
         val p = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)

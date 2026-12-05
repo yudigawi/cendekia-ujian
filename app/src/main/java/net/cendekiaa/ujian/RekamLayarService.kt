@@ -46,6 +46,8 @@ class RekamLayarService : Service() {
         @Volatile var diLatarDepan = true
             set(v) { field = v; if (!v) sejakKeluar = SystemClock.elapsedRealtime() }
         @Volatile private var sejakKeluar = 0L
+        /** Keadaan rekaman untuk ditampilkan aplikasi saat siswa kembali (alat cek tanpa notifikasi). */
+        @Volatile var ringkas = "belum dimulai"
     }
 
     private var proyeksi: MediaProjection? = null
@@ -80,12 +82,18 @@ class RekamLayarService : Service() {
         val data: Intent? = ambilIntent(intent)
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         proyeksi = try { data?.let { mpm.getMediaProjection(kode, it) } } catch (_: Exception) { null }
-        if (proyeksi == null || alamatKirim.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+        if (proyeksi == null || alamatKirim.isEmpty()) {
+            ringkas = if (proyeksi == null) "gagal mulai: izin rekam tidak berlaku" else "gagal mulai: alamat kirim kosong"
+            stopSelf(); return START_NOT_STICKY
+        }
 
         benang = HandlerThread("rekam").apply { start() }
         h = Handler(benang.looper)
         proyeksi!!.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopSelf() }          // dihentikan sistem / pengguna
+            override fun onStop() {                        // dihentikan sistem / pengguna
+                if (berjalan) ringkas = "dihentikan HP (layar dikunci / berbagi layar dihentikan)"
+                stopSelf()
+            }
         }, h)
 
         val m = resources.displayMetrics
@@ -96,6 +104,7 @@ class RekamLayarService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, pembaca!!.surface, null, h)
 
         berjalan = true
+        ringkas = "aktif"
         h.postDelayed(::detak, JEDA_MS)
         return START_NOT_STICKY
     }
@@ -148,6 +157,7 @@ class RekamLayarService : Service() {
         }
         // Selama di luar aplikasi: perbarui notifikasi tiap 3 detik (gambar diterima / terkirim / gagal)
         if (keluar && kini - terakhirNotif >= 3000) { terakhirNotif = kini; perbaruiNotif() }
+        ringkas = "aktif · gambar $jmlGambar · terkirim $jmlKirim" + (if (jmlGagal > 0) " · gagal $jmlGagal ($pesanGagal)" else "")
         h.postDelayed(::detak, JEDA_MS)
     }
 
@@ -189,7 +199,9 @@ class RekamLayarService : Service() {
             else { jmlGagal++; pesanGagal = "kode $kode" }
             perbaruiNotif()
             // Server bilang berhenti (ujian selesai / perangkat lain / sesi habis) → hentikan rekaman
-            if (kode == 401 || kode == 419 || isi.contains("\"berhenti\":true")) h.post { stopSelf() }
+            if (kode == 401 || kode == 419 || isi.contains("\"berhenti\":true")) {
+                ringkas = "dihentikan server (kode $kode)"; h.post { stopSelf() }
+            }
         } catch (_: Exception) {
             jmlGagal++; pesanGagal = "jaringan"; perbaruiNotif()   // foto ini dilewati, foto berikutnya dicoba lagi
         } finally { c.disconnect() }
@@ -208,6 +220,7 @@ class RekamLayarService : Service() {
     }
 
     override fun onDestroy() {
+        if (berjalan && ringkas.startsWith("aktif")) ringkas = "berhenti"
         berjalan = false
         try { layar?.release() } catch (_: Exception) {}
         try { pembaca?.close() } catch (_: Exception) {}

@@ -113,7 +113,40 @@ class UjianActivity : AppCompatActivity() {
         }
     }
 
-    private val izinNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val izinNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { cekNotif() }
+
+    /** Notifikasi mati → Android menyembunyikan notifikasi rekam layar. Minta dinyalakan SEBELUM ujian. */
+    private fun cekNotif() {
+        if (sedangUjian || androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) return
+        AlertDialog.Builder(this)
+            .setTitle("Nyalakan notifikasi")
+            .setMessage("Aplikasi ujian perlu izin notifikasi agar rekam layar berjalan dengan benar. Buka pengaturan lalu nyalakan Notifikasi.")
+            .setPositiveButton("Buka pengaturan") { _, _ ->
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                } catch (_: Exception) {}
+            }
+            .setNegativeButton("Nanti", null)
+            .show()
+    }
+
+    /** Saat siswa kembali ke aplikasi selama ujian: tampilkan keadaan rekam layar; bila mati, minta izin lagi. */
+    private var pernahKeluar = false
+    private fun cekRekamSaatKembali() {
+        if (!sedangUjian || !pernahKeluar) return
+        pernahKeluar = false
+        if (RekamLayarService.berjalan) {
+            Toast.makeText(this, "Rekam layar: ${RekamLayarService.ringkas}", Toast.LENGTH_LONG).show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("Rekam layar tidak aktif")
+                .setMessage("Keadaan: ${RekamLayarService.ringkas}.\n\nIzinkan lagi dan pilih \"Seluruh layar\".")
+                .setCancelable(false)
+                .setPositiveButton("Izinkan") { _, _ -> mintaIzinRekam() }
+                .show()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -199,7 +232,7 @@ class UjianActivity : AppCompatActivity() {
             }
         })
 
-        if (Build.VERSION.SDK_INT >= 33) izinNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33) izinNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS) else cekNotif()
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else {
             web.loadUrl("$alamat$HALAMAN_AWAL")   // siswa → Jadwal Ujian (server yang mengarahkan)
             Toast.makeText(this, "Tersambung ke ${Pengaturan.namaSekolah(this) ?: host}", Toast.LENGTH_SHORT).show()
@@ -221,6 +254,7 @@ class UjianActivity : AppCompatActivity() {
         RekamLayarService.diLatarDepan = true
         web.onResume()
         web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)   // halaman ujian: masuk lagi → minta alasan + PIN
+        cekRekamSaatKembali()
     }
     override fun onPause() {
         super.onPause()
@@ -228,6 +262,7 @@ class UjianActivity : AppCompatActivity() {
         keLatar()
     }
     private fun keLatar() {
+        if (sedangUjian) pernahKeluar = true
         RekamLayarService.diLatarDepan = false
         web.evaluateJavascript("window.cuKeluar&&window.cuKeluar()", null)     // halaman ujian: catat keluar & kunci
         web.onPause()
@@ -244,6 +279,7 @@ class UjianActivity : AppCompatActivity() {
             RekamLayarService.diLatarDepan = true
             web.onResume()
             web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)
+            cekRekamSaatKembali()
         }
     }
 

@@ -144,7 +144,7 @@ class UjianActivity : AppCompatActivity() {
             addView(tutupAlasan)
             tutupTombol = Button(this@UjianActivity).apply {
                 textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#0B3B8C"))
-                setOnClickListener { if (tutupPenggunaan) RiwayatAplikasi.bukaPengaturan(this@UjianActivity) else mintaIzinRekam() }
+                setOnClickListener { if (tutupPenggunaan) bukaIzinPenggunaan() else mintaIzinRekam() }
             }
             addView(tutupTombol, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
         }
@@ -180,6 +180,28 @@ class UjianActivity : AppCompatActivity() {
         tutup.visibility = View.VISIBLE
         tutup.bringToFront()
     }
+    /**
+     * Saat aplikasi disematkan, Android TIDAK mengizinkan membuka aplikasi lain (termasuk Pengaturan).
+     * Jadi lepas sematan dulu (bukan pelanggaran), buka pengaturan, lalu sematkan lagi saat kembali.
+     */
+    private var bukaSetelan = false
+    private fun bukaIzinPenggunaan() {
+        bukaSetelan = true
+        pernahDisematkan = false                       // jangan dilaporkan sebagai "sematan dilepas"
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) try { stopLockTask() } catch (_: Exception) {}
+        web.postDelayed({ RiwayatAplikasi.bukaPengaturan(this) }, 400)
+    }
+    private fun sematkanLagiSesudahSetelan() {
+        if (!bukaSetelan) return
+        bukaSetelan = false
+        if (!sedangUjian) return
+        dialogSistem = true
+        web.evaluateJavascript("window.__cuDialog=Date.now()", null)
+        try { startLockTask() } catch (_: Exception) {}
+        web.postDelayed({ dialogSistem = false }, 4000)
+    }
+
     /** Sebelum ujian: minta izin Akses penggunaan sekali (tidak dihitung keluar karena belum ujian). */
     private fun cekPenggunaanAwal() {
         if (sedangUjian || isFinishing || RiwayatAplikasi.izin(this)) return
@@ -389,6 +411,7 @@ class UjianActivity : AppCompatActivity() {
         RekamLayarService.diLatarDepan = true
         web.onResume()
         web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)   // halaman ujian: masuk lagi → minta alasan + PIN
+        sematkanLagiSesudahSetelan()                  // sesudah membuka Pengaturan: sematkan lagi dulu
         cekRekamSaatKembali()
     }
     override fun onPause() {

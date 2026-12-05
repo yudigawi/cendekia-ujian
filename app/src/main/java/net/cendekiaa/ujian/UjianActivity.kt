@@ -220,6 +220,7 @@ class UjianActivity : AppCompatActivity() {
         if (sedangUjian && isInMultiWindowMode) { keLatar(); return }
         RekamLayarService.diLatarDepan = true
         web.onResume()
+        web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)   // halaman ujian: masuk lagi → minta alasan + PIN
     }
     override fun onPause() {
         super.onPause()
@@ -228,6 +229,7 @@ class UjianActivity : AppCompatActivity() {
     }
     private fun keLatar() {
         RekamLayarService.diLatarDepan = false
+        web.evaluateJavascript("window.cuKeluar&&window.cuKeluar()", null)     // halaman ujian: catat keluar & kunci
         web.onPause()
     }
 
@@ -241,6 +243,7 @@ class UjianActivity : AppCompatActivity() {
         } else if (!isFinishing) {
             RekamLayarService.diLatarDepan = true
             web.onResume()
+            web.evaluateJavascript("window.cuKembali&&window.cuKembali()", null)
         }
     }
 
@@ -262,20 +265,15 @@ class UjianActivity : AppCompatActivity() {
         sedangUjian = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         dialogSistem = true
+        web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
         if (!RekamLayarService.berjalan) mintaIzinRekam()
         web.postDelayed({ dialogSistem = false }, 4000)   // jaga-jaga bila dialog tidak menjeda aplikasi
-        // Sebagian HP mematikan fitur "Sematkan aplikasi" di Pengaturan → beri tahu siswa
-        web.postDelayed({
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            if (sedangUjian && am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE && !isFinishing) {
-                Toast.makeText(this, "Sematan layar tidak aktif di HP ini. Keluar aplikasi tetap terekam dan ujian terkunci.", Toast.LENGTH_LONG).show()
-            }
-        }, 6000)
     }
 
     private fun mintaIzinRekam() {
         dialogSistem = true
+        web.evaluateJavascript("window.__cuDialog=Date.now()", null)
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val i = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                 else mpm.createScreenCaptureIntent()

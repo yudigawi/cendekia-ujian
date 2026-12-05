@@ -49,6 +49,10 @@ class UjianActivity : AppCompatActivity() {
     private lateinit var muat: ProgressBar
     private lateinit var tutup: LinearLayout       // penutup layar ujian: wajib izinkan rekam layar
     private lateinit var tutupAlasan: TextView
+    private lateinit var tutupJudul: TextView
+    private lateinit var tutupIsi: TextView
+    private lateinit var tutupTombol: Button
+    private var tutupPenggunaan = false            // penutup sedang meminta izin "Akses penggunaan"
     private var host: String = ""
     private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
     private var sedangUjian = false
@@ -127,46 +131,115 @@ class UjianActivity : AppCompatActivity() {
             setPadding(px(28), px(28), px(28), px(28))
             isClickable = true; isFocusable = true          // soal di belakangnya tidak bisa disentuh
             visibility = View.GONE
-            addView(TextView(this@UjianActivity).apply {
-                text = "Wajib: izinkan rekam layar"
+            tutupJudul = TextView(this@UjianActivity).apply {
                 textSize = 22f; setTextColor(Color.parseColor("#0B3B8C")); setTypeface(typeface, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
-            })
-            addView(TextView(this@UjianActivity).apply {
-                text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum kamu mengizinkan rekam layar.\n\n" +
-                    "1. Tekan tombol biru di bawah.\n" +
-                    "2. Pilih \"Seluruh layar\" (bukan \"Satu aplikasi\").\n" +
-                    "3. Tekan \"Mulai\" / \"Bagikan layar\".\n\n" +
-                    "Layar hanya direkam saat kamu keluar dari aplikasi ujian. Selama kamu tetap di aplikasi ini, tidak ada yang direkam."
+            }
+            addView(tutupJudul)
+            tutupIsi = TextView(this@UjianActivity).apply {
                 textSize = 16f; setTextColor(Color.parseColor("#1F2937")); setPadding(0, px(16), 0, 0)
                 setLineSpacing(0f, 1.2f)
-            })
+            }
+            addView(tutupIsi)
             addView(tutupAlasan)
-            addView(Button(this@UjianActivity).apply {
-                text = "Izinkan rekam layar"
+            tutupTombol = Button(this@UjianActivity).apply {
                 textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#0B3B8C"))
-                setOnClickListener { mintaIzinRekam() }
-            }, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
+                setOnClickListener { if (tutupPenggunaan) RiwayatAplikasi.bukaPengaturan(this@UjianActivity) else mintaIzinRekam() }
+            }
+            addView(tutupTombol, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
         }
         return tutup
     }
     private fun tampilTutup(alasan: String) {
         if (!sedangUjian) return
+        tutupPenggunaan = false
+        tutupJudul.text = "Wajib: izinkan rekam layar"
+        tutupIsi.text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum kamu mengizinkan rekam layar.\n\n" +
+            "1. Tekan tombol biru di bawah.\n" +
+            "2. Pilih \"Seluruh layar\" (bukan \"Satu aplikasi\").\n" +
+            "3. Tekan \"Mulai\" / \"Bagikan layar\".\n\n" +
+            "Layar hanya direkam saat kamu keluar dari aplikasi ujian. Selama kamu tetap di aplikasi ini, tidak ada yang direkam."
+        tutupTombol.text = "Izinkan rekam layar"
         tutupAlasan.text = "Penyebab: $alasan"
         tutup.visibility = View.VISIBLE
         tutup.bringToFront()
     }
+    private var laporMati = false          // rekaman mati sudah dilaporkan ke halaman ujian
+    private var pernahDisematkan = false
+    private fun tampilTutupPenggunaan() {
+        tutupPenggunaan = true
+        tutupJudul.text = "Wajib: nyalakan Akses penggunaan"
+        tutupIsi.text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum izin \"Akses penggunaan\" untuk Cendekia Ujian dinyalakan.\n\n" +
+            "1. Tekan tombol biru di bawah.\n" +
+            "2. Pilih \"Cendekia Ujian\", lalu nyalakan \"Izinkan akses penggunaan\".\n" +
+            "3. Tekan Kembali sampai ke aplikasi ujian.\n\n" +
+            "Izin ini mencatat aplikasi apa yang kamu buka saat keluar dari ujian, beserta lamanya. Isi layarmu tidak dibaca. " +
+            "Membuka pengaturan saat ujian dihitung keluar, jadi minta PIN ke pengawas."
+        tutupTombol.text = "Buka pengaturan"
+        tutupAlasan.text = ""
+        tutup.visibility = View.VISIBLE
+        tutup.bringToFront()
+    }
+    /** Sebelum ujian: minta izin Akses penggunaan sekali (tidak dihitung keluar karena belum ujian). */
+    private fun cekPenggunaanAwal() {
+        if (sedangUjian || isFinishing || RiwayatAplikasi.izin(this)) return
+        AlertDialog.Builder(this)
+            .setTitle("Nyalakan Akses penggunaan")
+            .setMessage("Ujian di aplikasi ini mewajibkan izin \"Akses penggunaan\". Izin ini mencatat aplikasi apa saja yang dibuka " +
+                "saat kamu keluar dari ujian, beserta lamanya (isi layar tidak dibaca).\n\nTekan \"Buka pengaturan\", pilih Cendekia Ujian, " +
+                "lalu nyalakan \"Izinkan akses penggunaan\".")
+            .setPositiveButton("Buka pengaturan") { _, _ -> RiwayatAplikasi.bukaPengaturan(this) }
+            .setNegativeButton("Nanti", null)
+            .show()
+    }
+    /** Kirim riwayat aplikasi selama keluar (jam keluar disimpan di HP, jadi tetap terbaca walau aplikasi sempat ditutup). */
+    private fun kirimRiwayat() {
+        val (dari, id) = RiwayatAplikasi.keluarSejak(this)
+        if (dari <= 0L) return
+        val kini = System.currentTimeMillis()
+        val idSekarang = ujian?.optString("bukti").orEmpty()
+        if (id != idSekarang || kini - dari > 6 * 3600_000L) { RiwayatAplikasi.hapus(this); return }   // ujian lain / terlalu lama
+        val data = JSONObject().put("dari", dari).put("sampai", kini)
+        if (RiwayatAplikasi.izin(this)) {
+            data.put("izin", true).put("apps", try { RiwayatAplikasi.hitung(this, dari, kini) } catch (_: Exception) { org.json.JSONArray() })
+        } else data.put("izin", false).put("apps", org.json.JSONArray())
+        RiwayatAplikasi.hapus(this)
+        web.evaluateJavascript("window.cuRiwayat&&window.cuRiwayat($data)", null)
+    }
+
     private fun cekRekam() {
         if (!sedangUjian) { tutup.visibility = View.GONE; return }
-        if (RekamLayarService.berjalan) tutup.visibility = View.GONE
-        else tampilTutup(RekamLayarService.ringkas)
+        if (!RiwayatAplikasi.izin(this)) { tampilTutupPenggunaan(); return }
+        if (RekamLayarService.berjalan) { tutup.visibility = View.GONE; laporMati = false; return }
+        tampilTutup(RekamLayarService.ringkas)
+        // Dimatikan HP / siswa (tutup notifikasi, "berhenti berbagi", lepas sematan) → kunci ujian seperti keluar
+        val r = RekamLayarService.ringkas
+        if (!laporMati && (r.startsWith("rekam dihentikan") || r.startsWith("dihentikan server"))) {
+            laporMati = true
+            lapor("rekam layar dimatikan")
+        }
     }
-    // Selama ujian dan aplikasi di depan: cek tiap 3 detik; rekaman mati → soal ditutup lagi.
+    private fun lapor(alasan: String) =
+        web.evaluateJavascript("window.cuRekamMati&&window.cuRekamMati(" + JSONObject.quote(alasan) + ")", null)
+
+    /** Sematan dilepas saat ujian → kunci ujian (PIN) dan minta sematkan lagi. */
+    private fun cekSematan() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) { pernahDisematkan = true; return }
+        if (!pernahDisematkan) return
+        pernahDisematkan = false
+        lapor("sematan aplikasi dilepas")
+        dialogSistem = true
+        web.evaluateJavascript("window.__cuDialog=Date.now()", null)
+        try { startLockTask() } catch (_: Exception) {}
+        web.postDelayed({ dialogSistem = false }, 4000)
+    }
+    // Selama ujian dan aplikasi di depan: cek tiap 2 detik; rekaman mati / sematan dilepas → soal ditutup & ujian dikunci.
     private val pantau = object : Runnable {
         override fun run() {
             if (!sedangUjian) return
-            if (RekamLayarService.diLatarDepan && !dialogSistem) cekRekam()
-            web.postDelayed(this, 3000)
+            if (RekamLayarService.diLatarDepan && !dialogSistem) { cekSematan(); cekRekam() }
+            web.postDelayed(this, 2000)
         }
     }
 
@@ -193,6 +266,7 @@ class UjianActivity : AppCompatActivity() {
     private fun cekRekamSaatKembali() {
         if (!sedangUjian || !pernahKeluar) return
         pernahKeluar = false
+        kirimRiwayat()
         // Masuk lagi sesudah keluar: WAJIB izinkan rekam layar lagi dulu, baru soal / isian PIN terbuka.
         ulangRekam("Kamu keluar dari aplikasi ujian. Izinkan rekam layar lagi sebelum memasukkan PIN.")
     }
@@ -293,6 +367,7 @@ class UjianActivity : AppCompatActivity() {
         })
 
         if (Build.VERSION.SDK_INT >= 33) izinNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS) else cekNotif()
+        web.postDelayed({ cekPenggunaanAwal() }, 2500)
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else {
             web.loadUrl("$alamat$HALAMAN_AWAL")   // siswa → Jadwal Ujian (server yang mengarahkan)
             Toast.makeText(this, "Tersambung ke ${Pengaturan.namaSekolah(this) ?: host}", Toast.LENGTH_SHORT).show()
@@ -322,7 +397,10 @@ class UjianActivity : AppCompatActivity() {
         keLatar()
     }
     private fun keLatar() {
-        if (sedangUjian) pernahKeluar = true
+        if (sedangUjian) {
+            pernahKeluar = true
+            RiwayatAplikasi.catatKeluar(this, ujian?.optString("bukti").orEmpty())
+        }
         RekamLayarService.diLatarDepan = false
         web.evaluateJavascript("window.cuKeluar&&window.cuKeluar()", null)     // halaman ujian: catat keluar & kunci
         web.onPause()
@@ -363,6 +441,7 @@ class UjianActivity : AppCompatActivity() {
         dialogSistem = true
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
+        kirimRiwayat()                                         // aplikasi sempat ditutup saat keluar → kirim riwayatnya sekarang
         // Ujian dibuka (pertama kali, atau aplikasi ditutup lalu dibuka lagi): selalu minta izin rekam layar baru
         ulangRekam("Izinkan rekam layar untuk memulai / melanjutkan ujian.")
         web.postDelayed({ dialogSistem = false }, 4000)

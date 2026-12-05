@@ -22,7 +22,11 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.Gravity
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -43,6 +47,8 @@ class UjianActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var muat: ProgressBar
+    private lateinit var tutup: LinearLayout       // penutup layar ujian: wajib izinkan rekam layar
+    private lateinit var tutupAlasan: TextView
     private var host: String = ""
     private var ujian: JSONObject? = null      // data dari halaman: bukti, csrf, perangkat, judul
     private var sedangUjian = false
@@ -103,13 +109,64 @@ class UjianActivity : AppCompatActivity() {
             }
             startForegroundService(i)
         } else if (sedangUjian) {
-            // Izin ditolak: minta lagi. Selama belum diizinkan, keluar aplikasi tetap terkunci oleh server (PIN).
-            AlertDialog.Builder(this)
-                .setTitle("Izin rekam layar diperlukan")
-                .setMessage("Ujian ini memakai rekam layar. Layar hanya direkam bila kamu keluar dari aplikasi selama ujian.")
-                .setCancelable(false)
-                .setPositiveButton("Izinkan") { _, _ -> mintaIzinRekam() }
-                .show()
+            // Izin ditolak / dibatalkan: soal tetap tertutup sampai rekam layar diizinkan.
+            tampilTutup("Kamu belum mengizinkan rekam layar.")
+        }
+        if (hasil.resultCode == Activity.RESULT_OK) web.postDelayed({ cekRekam() }, 2000)
+    }
+
+    // ── Penutup wajib rekam layar ─────────────────────────────────────
+    private fun buatTutup(): View {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        tutupAlasan = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#B91C1C")); setPadding(0, px(14), 0, 0) }
+        tutup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.WHITE)
+            setPadding(px(28), px(28), px(28), px(28))
+            isClickable = true; isFocusable = true          // soal di belakangnya tidak bisa disentuh
+            visibility = View.GONE
+            addView(TextView(this@UjianActivity).apply {
+                text = "Wajib: izinkan rekam layar"
+                textSize = 22f; setTextColor(Color.parseColor("#0B3B8C")); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(this@UjianActivity).apply {
+                text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum kamu mengizinkan rekam layar.\n\n" +
+                    "1. Tekan tombol biru di bawah.\n" +
+                    "2. Pilih \"Seluruh layar\" (bukan \"Satu aplikasi\").\n" +
+                    "3. Tekan \"Mulai\" / \"Bagikan layar\".\n\n" +
+                    "Layar hanya direkam saat kamu keluar dari aplikasi ujian. Selama kamu tetap di aplikasi ini, tidak ada yang direkam."
+                textSize = 16f; setTextColor(Color.parseColor("#1F2937")); setPadding(0, px(16), 0, 0)
+                setLineSpacing(0f, 1.2f)
+            })
+            addView(tutupAlasan)
+            addView(Button(this@UjianActivity).apply {
+                text = "Izinkan rekam layar"
+                textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#0B3B8C"))
+                setOnClickListener { mintaIzinRekam() }
+            }, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
+        }
+        return tutup
+    }
+    private fun tampilTutup(alasan: String) {
+        if (!sedangUjian) return
+        tutupAlasan.text = "Penyebab: $alasan"
+        tutup.visibility = View.VISIBLE
+        tutup.bringToFront()
+    }
+    private fun cekRekam() {
+        if (!sedangUjian) { tutup.visibility = View.GONE; return }
+        if (RekamLayarService.berjalan) tutup.visibility = View.GONE
+        else tampilTutup(RekamLayarService.ringkas)
+    }
+    // Selama ujian dan aplikasi di depan: cek tiap 3 detik; rekaman mati → soal ditutup lagi.
+    private val pantau = object : Runnable {
+        override fun run() {
+            if (!sedangUjian) return
+            if (RekamLayarService.diLatarDepan && !dialogSistem) cekRekam()
+            web.postDelayed(this, 3000)
         }
     }
 
@@ -138,14 +195,7 @@ class UjianActivity : AppCompatActivity() {
         pernahKeluar = false
         if (RekamLayarService.berjalan) {
             Toast.makeText(this, "Rekam layar: ${RekamLayarService.ringkas}", Toast.LENGTH_LONG).show()
-        } else {
-            AlertDialog.Builder(this)
-                .setTitle("Rekam layar tidak aktif")
-                .setMessage("Keadaan: ${RekamLayarService.ringkas}.\n\nIzinkan lagi dan pilih \"Seluruh layar\".")
-                .setCancelable(false)
-                .setPositiveButton("Izinkan") { _, _ -> mintaIzinRekam() }
-                .show()
-        }
+        } else tampilTutup(RekamLayarService.ringkas)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -160,6 +210,7 @@ class UjianActivity : AppCompatActivity() {
         setContentView(FrameLayout(this).apply {
             addView(web, FrameLayout.LayoutParams(-1, -1))
             addView(muat, FrameLayout.LayoutParams(-1, (4 * resources.displayMetrics.density).toInt()))
+            addView(buatTutup(), FrameLayout.LayoutParams(-1, -1))
         })
         window.statusBarColor = Color.parseColor("#0B3B8C")
 
@@ -304,10 +355,12 @@ class UjianActivity : AppCompatActivity() {
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
         if (!RekamLayarService.berjalan) mintaIzinRekam()
-        web.postDelayed({ dialogSistem = false }, 4000)   // jaga-jaga bila dialog tidak menjeda aplikasi
+        web.postDelayed({ dialogSistem = false }, 4000)
+        web.removeCallbacks(pantau); web.postDelayed(pantau, 6000)   // jaga-jaga bila dialog tidak menjeda aplikasi
     }
 
     private fun mintaIzinRekam() {
+        if (RekamLayarService.berjalan) { cekRekam(); return }   // izin baru akan mematikan rekaman yang sedang jalan
         dialogSistem = true
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -321,6 +374,8 @@ class UjianActivity : AppCompatActivity() {
         sedangUjian = false
         ujian = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        web.removeCallbacks(pantau)
+        tutup.visibility = View.GONE
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) try { stopLockTask() } catch (_: Exception) {}
         stopService(Intent(this, RekamLayarService::class.java))

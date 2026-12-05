@@ -91,7 +91,8 @@ class RekamLayarService : Service() {
         h = Handler(benang.looper)
         proyeksi!!.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {                        // dihentikan sistem / pengguna
-                if (berjalan) ringkas = "dihentikan HP (layar dikunci / berbagi layar dihentikan)"
+                if (berjalan) ringkas = "rekam dihentikan oleh HP " + (SystemClock.elapsedRealtime() - mulaiPada) / 1000 + " dtk setelah mulai, " +
+                    (if (diLatarDepan) "saat di aplikasi ujian" else "saat keluar aplikasi") + " (layar dikunci / berbagi layar dihentikan)"
                 stopSelf()
             }
         }, h)
@@ -104,6 +105,7 @@ class RekamLayarService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, pembaca!!.surface, null, h)
 
         berjalan = true
+        mulaiPada = SystemClock.elapsedRealtime()
         ringkas = "aktif"
         h.postDelayed(::detak, JEDA_MS)
         return START_NOT_STICKY
@@ -121,6 +123,7 @@ class RekamLayarService : Service() {
     @Volatile private var jmlGagal = 0
     @Volatile private var pesanGagal = ""
     private var judulUjian = ""
+    private var mulaiPada = 0L
 
     private fun detak() {
         if (!berjalan) return

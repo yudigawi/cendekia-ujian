@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Lembar soal dengan tanda centang -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:pathData="M38,30h32a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
-    <path android:fillColor="#0B3B8C" android:pathData="M42,40h24v3h-24zM42,48h24v3h-24zM42,56h14v3h-14z" />
-    <path android:fillColor="#F5B300" android:pathData="M58,66l5,5l10,-12l3,2.6l-13,15.4l-8,-8z" />
-</vector>
+<!-- Depan ikon: logo Cendekia ONE (432×432, logo di zona aman tengah) -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/ikon_logo_depan"
+    android:gravity="fill" />

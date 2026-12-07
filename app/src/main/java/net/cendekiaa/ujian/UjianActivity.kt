@@ -47,6 +47,7 @@ class UjianActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var muat: ProgressBar
+    private lateinit var bilah: View              // bilah atas: logo & nama sekolah + "Ganti" (disembunyikan saat ujian)
     private lateinit var tutup: LinearLayout       // penutup layar ujian: wajib izinkan rekam layar
     private lateinit var tutupAlasan: TextView
     private lateinit var tutupJudul: TextView
@@ -85,9 +86,9 @@ class UjianActivity : AppCompatActivity() {
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
             <body style="font-family:sans-serif;padding:40px 24px;text-align:center;color:#0f172a">
             <div style="font-size:44px">&#128221;</div>
-            <h2 style="color:#0B3B8C">Aplikasi khusus ujian siswa</h2>
+            <h2 style="color:#166534">Aplikasi khusus ujian siswa</h2>
             <p style="color:#475569">Akun ini bukan akun siswa. Guru memantau ujian lewat Cendekia ONE di browser.</p>
-            <a href="cendekia://keluar" style="display:inline-block;margin-top:16px;background:#0B3B8C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none">Keluar & masuk dengan akun siswa</a>
+            <a href="cendekia://keluar" style="display:inline-block;margin-top:16px;background:#166534;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none">Keluar & masuk dengan akun siswa</a>
             </body></html>""".trimIndent()
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
     }
@@ -133,7 +134,7 @@ class UjianActivity : AppCompatActivity() {
             isClickable = true; isFocusable = true          // soal di belakangnya tidak bisa disentuh
             visibility = View.GONE
             tutupJudul = TextView(this@UjianActivity).apply {
-                textSize = 22f; setTextColor(Color.parseColor("#0B3B8C")); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                textSize = 22f; setTextColor(Gaya.HIJAU); setTypeface(typeface, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
             }
             addView(tutupJudul)
@@ -144,13 +145,13 @@ class UjianActivity : AppCompatActivity() {
             addView(tutupIsi)
             addView(tutupAlasan)
             tutupTombol = Button(this@UjianActivity).apply {
-                textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#0B3B8C"))
+                textSize = 16f; setTextColor(Color.WHITE); setBackgroundColor(Gaya.HIJAU)
                 setOnClickListener { if (tutupPenggunaan) bukaIzinPenggunaan() else mintaIzinRekam() }
             }
             addView(tutupTombol, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(24) })
             tutupTombol2 = Button(this@UjianActivity).apply {
                 text = "Buka Info aplikasi (Langkah 1)"
-                textSize = 15f; setTextColor(Color.parseColor("#0B3B8C")); setBackgroundColor(Color.parseColor("#E0E7FF"))
+                textSize = 15f; setTextColor(Gaya.HIJAU); setBackgroundColor(Color.parseColor("#DCFCE7"))
                 visibility = View.GONE
                 setOnClickListener { bukaIzinPenggunaan(infoAplikasi = true) }
             }
@@ -163,7 +164,7 @@ class UjianActivity : AppCompatActivity() {
         tutupPenggunaan = false
         tutupJudul.text = "Wajib: izinkan rekam layar"
         tutupIsi.text = "Soal ujian ditutup dan ujian TIDAK BISA dilanjutkan sebelum kamu mengizinkan rekam layar.\n\n" +
-            "1. Tekan tombol biru di bawah.\n" +
+            "1. Tekan tombol hijau di bawah.\n" +
             "2. Pilih \"Seluruh layar\" (bukan \"Satu aplikasi\").\n" +
             "3. Tekan \"Mulai\" / \"Bagikan layar\".\n\n" +
             "Layar hanya direkam saat kamu keluar dari aplikasi ujian. Selama kamu tetap di aplikasi ini, tidak ada yang direkam."
@@ -320,12 +321,17 @@ class UjianActivity : AppCompatActivity() {
 
         web = WebView(this)
         muat = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
-        setContentView(FrameLayout(this).apply {
-            addView(web, FrameLayout.LayoutParams(-1, -1))
-            addView(muat, FrameLayout.LayoutParams(-1, (4 * resources.displayMetrics.density).toInt()))
-            addView(buatTutup(), FrameLayout.LayoutParams(-1, -1))
+        bilah = buatBilah(alamat)
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bilah, LinearLayout.LayoutParams(-1, -2))
+            addView(FrameLayout(this@UjianActivity).apply {
+                addView(web, FrameLayout.LayoutParams(-1, -1))
+                addView(muat, FrameLayout.LayoutParams(-1, (4 * resources.displayMetrics.density).toInt()))
+                addView(buatTutup(), FrameLayout.LayoutParams(-1, -1))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         })
-        window.statusBarColor = Color.parseColor("#0B3B8C")
+        window.statusBarColor = Gaya.HIJAU_TUA
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
@@ -470,12 +476,47 @@ class UjianActivity : AppCompatActivity() {
         if (hasFocus && sedangUjian) layarPenuh(true)        // sesudah dialog / kembali: sembunyikan lagi
     }
 
+    /** Bilah tipis di atas halaman: logo & nama sekolah, tombol Ganti. Tidak tampil selama ujian. */
+    private fun buatBilah(alamat: String): View {
+        val nama = Pengaturan.namaSekolah(this) ?: host
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Gaya.HIJAU_TUA)
+            setPadding(Gaya.dp(this@UjianActivity, 12), Gaya.dp(this@UjianActivity, 6), Gaya.dp(this@UjianActivity, 10), Gaya.dp(this@UjianActivity, 6))
+            addView(Gaya.logoSekolah(this@UjianActivity, nama, alamat, 26), LinearLayout.LayoutParams(Gaya.dp(this@UjianActivity, 26), Gaya.dp(this@UjianActivity, 26)))
+            addView(TextView(this@UjianActivity).apply {
+                text = nama; textSize = 13.5f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(Gaya.dp(this@UjianActivity, 8), 0, Gaya.dp(this@UjianActivity, 8), 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(this@UjianActivity).apply {
+                text = "⇄ Ganti"; textSize = 12f; setTextColor(Gaya.HIJAU); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                background = Gaya.kotak(this@UjianActivity, Color.WHITE, sudut = 20)
+                setPadding(Gaya.dp(this@UjianActivity, 10), Gaya.dp(this@UjianActivity, 4), Gaya.dp(this@UjianActivity, 10), Gaya.dp(this@UjianActivity, 4))
+                setOnClickListener { gantiSekolah() }
+            })
+        }
+    }
+
+    /** Ganti sekolah: hanya saat tidak ujian; siswa keluar dari akun lalu memilih sekolah lagi. */
+    private fun gantiSekolah() {
+        if (sedangUjian) { Toast.makeText(this, "Selesaikan ujian dulu sebelum ganti sekolah.", Toast.LENGTH_LONG).show(); return }
+        AlertDialog.Builder(this)
+            .setTitle("Ganti sekolah?")
+            .setMessage("Kamu akan keluar dari akun ${Pengaturan.namaSekolah(this) ?: host}, lalu memilih sekolah lain.")
+            .setPositiveButton("Ya, ganti") { _, _ ->
+                if (sedangUjian) return@setPositiveButton
+                startActivity(Intent(this, PilihSekolahActivity::class.java).putExtra("ganti", true)); finish()
+            }
+            .setNegativeButton("Batal", null).show()
+    }
+
     private fun tanyaKeluar() {
         AlertDialog.Builder(this)
             .setItems(arrayOf("Muat ulang", "Ganti sekolah", "Tutup aplikasi")) { _, i ->
                 when (i) {
                     0 -> web.reload()
-                    1 -> { startActivity(Intent(this, PilihSekolahActivity::class.java).putExtra("ganti", true)); finish() }
+                    1 -> gantiSekolah()
                     2 -> finish()
                 }
             }.show()
@@ -486,6 +527,7 @@ class UjianActivity : AppCompatActivity() {
         ujian = data
         if (sedangUjian) return
         sedangUjian = true
+        bilah.visibility = View.GONE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         layarPenuh(true)
         dialogSistem = true
@@ -512,6 +554,7 @@ class UjianActivity : AppCompatActivity() {
         if (!sedangUjian) return
         sedangUjian = false
         ujian = null
+        if (::bilah.isInitialized) bilah.visibility = View.VISIBLE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         layarPenuh(false)
         web.removeCallbacks(pantau)

@@ -32,6 +32,11 @@
         </activity>
 
         <activity
+            android:name=".AwalActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".UjianActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|uiMode"

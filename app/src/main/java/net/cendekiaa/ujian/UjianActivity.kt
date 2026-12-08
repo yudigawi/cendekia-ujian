@@ -473,7 +473,30 @@ class UjianActivity : AppCompatActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && sedangUjian) layarPenuh(true)        // sesudah dialog / kembali: sembunyikan lagi
+        if (!::web.isInitialized) return
+        web.removeCallbacks(fokusHilang)
+        if (hasFocus) {
+            if (sedangUjian) layarPenuh(true)                 // sesudah dialog / kembali: sembunyikan lagi
+            web.evaluateJavascript("window.cuSplitSelesai&&window.cuSplitSelesai()", null)
+        } else if (sedangUjian && !dialogSistem) {
+            web.postDelayed(fokusHilang, 2000)                // fokus diambil jendela lain > 2 detik → laporkan
+        }
+    }
+
+    /**
+     * Aplikasi masih tampil (tidak dijeda) tapi fokus dipegang jendela lain: jendela mengambang / pop-up aplikasi lain,
+     * atau panel notifikasi ditarik. Dilaporkan ke halaman ujian → Mode Ruang: terkunci, minta PIN.
+     */
+    private val fokusHilang = Runnable {
+        if (sedangUjian && !dialogSistem && !hasWindowFocus() && !isFinishing
+            && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            web.evaluateJavascript("window.cuSplit&&window.cuSplit('jendela mengambang / aplikasi lain')", null)
+        }
+    }
+
+    /** Android 12+: jendela mengambang aplikasi lain (browser mengambang, bubble, dll.) tidak tampil di atas ujian. */
+    private fun sembunyikanMengambang(aktif: Boolean) {
+        if (Build.VERSION.SDK_INT >= 31) try { window.setHideOverlayWindows(aktif) } catch (_: Exception) {}
     }
 
     /** Bilah tipis di atas halaman: logo & nama sekolah, tombol Ganti. Tidak tampil selama ujian. */
@@ -530,6 +553,7 @@ class UjianActivity : AppCompatActivity() {
         bilah.visibility = View.GONE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         layarPenuh(true)
+        sembunyikanMengambang(true)
         dialogSistem = true
         web.evaluateJavascript("window.__cuDialog=Date.now()", null)          // halaman: abaikan hilang fokus karena dialog izin
         try { startLockTask() } catch (_: Exception) {}       // Android menampilkan "Sematkan aplikasi?"
@@ -557,6 +581,8 @@ class UjianActivity : AppCompatActivity() {
         if (::bilah.isInitialized) bilah.visibility = View.VISIBLE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         layarPenuh(false)
+        sembunyikanMengambang(false)
+        web.removeCallbacks(fokusHilang)
         web.removeCallbacks(pantau)
         tutup.visibility = View.GONE
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
